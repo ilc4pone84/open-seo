@@ -11,6 +11,8 @@ on:
 permissions:
   contents: read
   packages: write
+  # Fork: workflow_dispatch checks that CI passed for the commit (reads the CI run).
+  actions: read
   # Fork: keyless signing with cosign (OIDC token from GitHub, no stored key).
   id-token: write
 
@@ -27,6 +29,18 @@ jobs:
           - image: ghcr.io/ilc4pone84/open-seo-standalone
             file: deploy/standalone/Dockerfile
     steps:
+      # Fork: a manual run builds only commits whose CI run passed, the same gate as the automatic run.
+      - name: Require green CI for this commit
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          n=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&status=success" --jq '.total_count')
+          if [ "${n}" -lt 1 ]; then
+            echo "::error::No successful CI run for ${GITHUB_SHA}. Run CI first."
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -42,6 +56,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Fork: the sha- tag carries the full commit SHA (homeserver-infra pins digests, the tag is for humans).
       - name: Extract Docker metadata
         id: meta
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
@@ -53,7 +68,7 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
-            type=sha,prefix=sha-
+            type=raw,value=sha-${{ github.event.workflow_run.head_sha || github.sha }}
             type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build and push image
